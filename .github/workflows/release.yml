@@ -1,0 +1,101 @@
+# release-please keeps a release PR open from the Conventional Commits on main. Merging it tags vX.Y.Z and makes the
+# GitHub release (bumping pubspec.yaml), and then this builds a signed APK and attaches it. Copied from CHUNGUS.
+#
+# release-please runs as kees-bump-bot: Actions here may not open PRs, and a PR the Actions token opens wouldn't run
+# ci. Its client ID and key are set by homelab's tofu/github/actions.tf.
+#
+# The signing key is the ZHONKA_KEYSTORE_* secrets, set by OpenTofu in homelab (tofu/github/actions.tf) from
+# op://homelab/zhonka-release. Android only installs an update signed with the same key as the installed app, so
+# losing that item means uninstalling to update. The tasks are on the CalDAV server, so nothing is lost.
+name: release
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  # Queue rather than cancel: every release gets its own build number.
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release-please:
+    # Only pushes to main: a PR from a branch named main also runs ci with branch main.
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.BUMP_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.BUMP_BOT_PRIVATE_KEY }}
+
+      - id: release
+        uses: googleapis/release-please-action@v5
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+
+  apk:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Read the pinned Flutter
+        id: flutter
+        run: echo "version=$(cat .flutter-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.flutter.outputs.version }}
+          channel: stable
+          cache: true
+
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ZHONKA_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ZHONKA_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::ZHONKA_KEYSTORE_BASE64 is not set"; exit 1; fi
+          echo "$KEYSTORE_BASE64" | base64 -d > android/app/release.jks
+          {
+            echo "storeFile=app/release.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=zhonka"
+            echo "keyPassword=$KEYSTORE_PASSWORD"
+          } > android/key.properties
+
+      - name: Build
+        # The run number is the version code, so every release installs over the last one. arm64 only: the phone is
+        # an S22 Ultra, and the universal APK is three times the size.
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }}
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag }}
+        run: |
+          apk="zhonka-$TAG.apk"
+          mv build/app/outputs/flutter-apk/app-release.apk "$apk"
+          gh release upload "$TAG" "$apk"

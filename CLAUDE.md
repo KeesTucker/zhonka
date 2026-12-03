@@ -118,16 +118,11 @@ flutter test --update-goldens                         # after an intended visual
   Flutter in `.flutter-version`, the one the goldens were made with. Changing Flutter means regenerating goldens in
   the same commit.
 
-## Deploying to Kees's phone (wireless ADB)
+## Releases
 
-There is no release signing yet, so the phone runs a local build:
+release-please (`.github/workflows/release.yml`) keeps a release PR open from the Conventional Commits on main.
+Merging it tags the version and attaches an APK signed with the key in `op://homelab/zhonka-release`, which homelab's
+tofu sets as the `ZHONKA_KEYSTORE_*` secrets. Install that APK on the phone.
 
-```sh
-adb=~/Android/Sdk/platform-tools/adb
-$adb devices -l                        # the S22 Ultra auto-connects over mDNS when wireless debugging is on
-flutter build apk --release --target-platform android-arm64
-$adb -t <id> install -r build/app/outputs/flutter-apk/app-release.apk
-```
-
-A release build is signed with the debug key until the release workflow and keystore exist. Moving to a real key
-means uninstalling once. Nothing is lost, because the tasks are on the server.
+Local release builds are signed with the debug key, so Android won't install one over a release build. Sideload a
+local build only after uninstalling; nothing is lost, because the tasks are on the server.
