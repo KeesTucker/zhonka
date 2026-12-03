@@ -1,0 +1,20 @@
+name: kees_ds
+description: Hero design system for Flutter. Generated tokens from hero-ds, a compat layer for the SEN app's HTheme API, and (next) the shared H* widgets.
+version: 0.2.0
+publish_to: none
+
+environment:
+  sdk: ^3.9.0
+  flutter: ">=3.35.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Both mirror the SEN app (hero-send) so the compat theme keeps its API.
+  google_fonts: ^9.0.0
+  phosphoricons_flutter: ^1.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

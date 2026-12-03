@@ -1,0 +1,103 @@
+# CI gate for CLAUDE.md's "run dart format, flutter analyze and flutter test before committing" and its coverage
+# minimums. Adapted from CHUNGUS's ci.yml.
+#
+# Goldens rasterize in software at ONE Flutter version, so every job installs exactly the version `.flutter-version`
+# names, the one the goldens in test/ui/goldens/ were generated with. Bump that file and regenerate the goldens
+# (`flutter test --update-goldens`, on Linux) in the same commit.
+name: ci
+
+# Every commit that reaches main is tested once: `main` itself and the head of an open PR.
+on:
+  push:
+    branches: [main]
+    # A push whose every file is prose can't break the build. GitHub skips only when EVERY changed path matches.
+    paths-ignore:
+      - '**.md'
+      - '.claude/**'
+  pull_request:
+    paths-ignore:
+      - '**.md'
+      - '.claude/**'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: app (format, analyze, test, coverage)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the pinned Flutter
+        id: flutter
+        run: echo "version=$(cat .flutter-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.flutter.outputs.version }}
+          channel: stable
+          cache: true
+
+      - name: Pub get
+        run: flutter pub get
+
+      - name: Format
+        # Page width 120 comes from analysis_options.yaml. packages/ is vendored and checked by its own job.
+        run: dart format --output=none --set-exit-if-changed lib test tool
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        # Includes test/architecture_test.dart (the layer rules) and the goldens.
+        run: flutter test --coverage
+
+      - name: Coverage minimums
+        run: dart run tool/check_coverage.dart
+
+      - name: Upload golden failures
+        # flutter_test writes the expected, actual and diff images to failures/ next to a golden that doesn't match.
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: golden-failures
+          path: test/**/failures/
+          if-no-files-found: ignore
+
+  kees_ds:
+    name: kees_ds (vendored)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: packages/kees_ds
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the pinned Flutter
+        id: flutter
+        working-directory: .
+        run: echo "version=$(cat .flutter-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.flutter.outputs.version }}
+          channel: stable
+          cache: true
+
+      - name: Pub get + analyze
+        # --no-fatal-infos: the vendored release may use APIs this Flutter deprecates. It can't be edited here
+        # (CLAUDE.md); fix them in kees-ds and re-vendor. Errors and warnings still fail.
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+
+      - name: Test
+        run: flutter test
