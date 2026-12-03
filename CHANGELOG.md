@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/KeesTucker/zhonka/compare/v0.1.0...v0.2.0) (2026-12-03)
+
+
+### Features
+
+* app icon, a z. mark in the chungus style ([#6](https://github.com/KeesTucker/zhonka/issues/6)) ([58b976e](https://github.com/KeesTucker/zhonka/commit/58b976ecf5c8fb9de52d17a8aafd828107d3a40b))
+
 ## 0.1.0 (2026-12-03)
 
 
