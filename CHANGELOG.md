@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/KeesTucker/zhonka/compare/v0.2.0...v0.3.0) (2026-12-27)
+
+
+### Features
+
+* share lists with other people on Nextcloud ([#11](https://github.com/KeesTucker/zhonka/issues/11)) ([d7a6e3f](https://github.com/KeesTucker/zhonka/commit/d7a6e3f980358eb34bfc18662993c4aeaf75782e))
+
 ## [0.2.0](https://github.com/KeesTucker/zhonka/compare/v0.1.0...v0.2.0) (2026-12-03)
 
 
