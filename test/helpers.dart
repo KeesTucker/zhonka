@@ -38,6 +38,9 @@ class FakeCalendar {
 
   /// Resource href to (etag, calendar data).
   final resources = <String, (String, String)>{};
+
+  /// Null on a server that can't share calendars.
+  List<RemoteShare>? shares = [];
 }
 
 /// FakeCalDavServer is an in-memory CalDAV server with the same precondition rules as a real one.
@@ -56,6 +59,9 @@ class FakeCalDavServer implements CalDavConnector, CalDavSession {
 
   /// Runs while a PUT is in flight, before the server answers, to edit the task meanwhile.
   Future<void> Function()? duringPut;
+
+  /// Everyone with an account, username to display name.
+  final people = {'kees': 'Kees', 'nana': 'Nana Tucker'};
 
   int discoveries = 0;
   int puts = 0;
@@ -181,6 +187,31 @@ class FakeCalDavServer implements CalDavConnector, CalDavSession {
     calendar
       ..displayName = displayName
       ..colourHex = colourHex;
+  }
+
+  @override
+  Future<List<RemoteShare>> listShares(String calendarHref) async {
+    _failIfAsked();
+    final shares = calendars[calendarHref]!.shares;
+    if (shares == null) throw const CalDavException(CalDavFailure.notSupported, 'This server can\'t share lists.');
+    return [...shares];
+  }
+
+  /// Skips an unknown username without an error, as Nextcloud does.
+  @override
+  Future<void> shareCalendar(String calendarHref, {required String username}) async {
+    _failIfAsked();
+    final displayName = people[username];
+    if (displayName == null) return;
+    calendars[calendarHref]!.shares!.add(
+      RemoteShare(shareeHref: RemoteShare.userShareeHref(username), displayName: displayName, canEdit: true),
+    );
+  }
+
+  @override
+  Future<void> stopSharingCalendar(String calendarHref, {required String shareeHref}) async {
+    _failIfAsked();
+    calendars[calendarHref]!.shares!.removeWhere((share) => share.shareeHref == shareeHref);
   }
 }
 

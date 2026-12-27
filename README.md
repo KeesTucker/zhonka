@@ -5,6 +5,7 @@ A tasks app for Android in the style of iPhone Reminders, built with Flutter, th
 - **Smart lists:** Today (including overdue), Scheduled (grouped by day), All, Flagged and Completed.
 - **Your lists:** coloured lists, each one a CalDAV calendar. Create, rename, recolour and delete them here or in
   any other client.
+- **Sharing:** share a list with someone else on your Nextcloud, see who has it and stop sharing it.
 - **Tasks:** title, notes, due date with an optional time, priority, flag, and subtasks one level deep. Tick a task
   off with its circle; it stays in view until you leave the list, so a mis-tap is easy to undo.
 - **Quick add:** type at the bottom of a list and press enter. On Today a new task is due today; on Flagged it is

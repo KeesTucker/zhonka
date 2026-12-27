@@ -27,7 +27,29 @@ final class RemoteTaskResource {
   final String calendarData;
 }
 
-enum CalDavFailure { unauthorised, changedOnServer, notFound, offline, unexpectedResponse }
+/// RemoteShare is one person or group a calendar is shared with.
+final class RemoteShare {
+  const RemoteShare({required this.shareeHref, required this.displayName, required this.canEdit});
+
+  /// `principal:principals/users/<name>` on Nextcloud, or the same with `groups` or `circles`.
+  final String shareeHref;
+  final String displayName;
+  final bool canEdit;
+
+  /// Nextcloud usernames ignore case, and it may send the name back encoded or not.
+  bool isWithUser(String username) {
+    final lowerCaseHref = shareeHref.toLowerCase();
+    final matchesEncodedName = lowerCaseHref == userShareeHref(username).toLowerCase();
+    final matchesPlainName = lowerCaseHref == '$_userShareePrefix$username'.toLowerCase();
+    return matchesEncodedName || matchesPlainName;
+  }
+
+  static const _userShareePrefix = 'principal:principals/users/';
+
+  static String userShareeHref(String username) => '$_userShareePrefix${Uri.encodeComponent(username)}';
+}
+
+enum CalDavFailure { unauthorised, forbidden, changedOnServer, notFound, offline, notSupported, unexpectedResponse }
 
 final class CalDavException implements Exception {
   const CalDavException(this.failure, this.message);
@@ -64,6 +86,16 @@ abstract interface class CalDavSession {
   Future<void> createTaskCalendar(String calendarHref, {required String displayName, required String colourHex});
 
   Future<void> updateCalendar(String calendarHref, {required String displayName, required String colourHex});
+
+  /// Who the calendar is shared with, which is no one when it belongs to someone else. Throws
+  /// [CalDavFailure.notSupported] when the server can't share calendars.
+  Future<List<RemoteShare>> listShares(String calendarHref);
+
+  /// Lets [username] read and edit the calendar. The server ignores a name it doesn't know without saying so;
+  /// [listShares] tells.
+  Future<void> shareCalendar(String calendarHref, {required String username});
+
+  Future<void> stopSharingCalendar(String calendarHref, {required String shareeHref});
 }
 
 class HttpCalDavConnector implements CalDavConnector {
@@ -77,6 +109,7 @@ class HttpCalDavConnector implements CalDavConnector {
 const _davNamespace = 'DAV:';
 const _caldavNamespace = 'urn:ietf:params:xml:ns:caldav';
 const _appleNamespace = 'http://apple.com/ns/ical/';
+const _owncloudNamespace = 'http://owncloud.org/ns';
 const _maximumRedirects = 5;
 const _multigetBatchSize = 50;
 
@@ -242,6 +275,42 @@ class HttpCalDavSession implements CalDavSession {
         '</d:prop></d:set></d:propertyupdate>',
   );
 
+  @override
+  Future<List<RemoteShare>> listShares(String calendarHref) async {
+    final response = await _send('PROPFIND', calendarHref, depth: '0', body: _propfindBody('<o:invite/>'));
+    final invite = _firstResponse(response)?.prop('invite', _owncloudNamespace);
+    if (invite == null) {
+      throw const CalDavException(CalDavFailure.notSupported, 'This server can\'t share lists. Nextcloud can.');
+    }
+    return [
+      for (final user in invite.findElements('user', namespaceUri: _owncloudNamespace))
+        if (user.hrefText case final shareeHref?)
+          RemoteShare(
+            shareeHref: shareeHref,
+            displayName: _shareeDisplayName(user, shareeHref),
+            canEdit: user.findAllElements('read-write', namespaceUri: _owncloudNamespace).isNotEmpty,
+          ),
+    ];
+  }
+
+  @override
+  Future<void> shareCalendar(String calendarHref, {required String username}) => _changeShares(
+    calendarHref,
+    '<o:set><d:href>${_escapeXml(RemoteShare.userShareeHref(username))}</d:href><o:read-write/></o:set>',
+  );
+
+  @override
+  Future<void> stopSharingCalendar(String calendarHref, {required String shareeHref}) =>
+      _changeShares(calendarHref, '<o:remove><d:href>${_escapeXml(shareeHref)}</d:href></o:remove>');
+
+  Future<void> _changeShares(String calendarHref, String changes) => _send(
+    'POST',
+    calendarHref,
+    body:
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<o:share xmlns:d="DAV:" xmlns:o="$_owncloudNamespace">$changes</o:share>',
+  );
+
   /// Sends a request and follows redirects by hand: dart:io only follows them for GET and HEAD, and
   /// `/.well-known/caldav` is nearly always a redirect.
   Future<http.Response> _send(
@@ -286,7 +355,8 @@ class HttpCalDavSession implements CalDavSession {
     final status = response.statusCode;
     if (status >= 200 && status < 300) return;
     throw switch (status) {
-      401 || 403 => const CalDavException(CalDavFailure.unauthorised, 'The server refused the username or password.'),
+      401 => const CalDavException(CalDavFailure.unauthorised, 'The server refused the username or password.'),
+      403 => const CalDavException(CalDavFailure.forbidden, 'The server refused access.'),
       404 || 410 => CalDavException(CalDavFailure.notFound, '$method ${response.request?.url.path} was not found.'),
       412 => const CalDavException(CalDavFailure.changedOnServer, 'It changed on the server first.'),
       _ => CalDavException(CalDavFailure.unexpectedResponse, '$method returned $status.'),
@@ -296,7 +366,15 @@ class HttpCalDavSession implements CalDavSession {
 
 String _propfindBody(String props) =>
     '<?xml version="1.0" encoding="utf-8"?>'
-    '<d:propfind xmlns:d="DAV:" xmlns:c="$_caldavNamespace" xmlns:a="$_appleNamespace"><d:prop>$props</d:prop></d:propfind>';
+    '<d:propfind xmlns:d="DAV:" xmlns:c="$_caldavNamespace" xmlns:a="$_appleNamespace" xmlns:o="$_owncloudNamespace">'
+    '<d:prop>$props</d:prop></d:propfind>';
+
+/// Nextcloud leaves the name out when it no longer knows the person.
+String _shareeDisplayName(XmlElement user, String shareeHref) {
+  final commonName = user.findElements('common-name', namespaceUri: _owncloudNamespace).firstOrNull?.innerText.trim();
+  final hasCommonName = commonName != null && commonName.isNotEmpty;
+  return hasCommonName ? commonName : shareeHref.split('/').last;
+}
 
 String _escapeXml(String text) =>
     text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
