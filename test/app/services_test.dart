@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zhonka/app/formatting.dart';
+import 'package:zhonka/data/caldav.dart';
 import 'package:zhonka/domain/models.dart';
 
 import '../helpers.dart';
@@ -115,6 +116,75 @@ void main() {
 
     test('smartListTitle names every smart list', () {
       expect(SmartList.values.map(smartListTitle), ['Today', 'Scheduled', 'All', 'Flagged', 'Completed']);
+    });
+  });
+
+  group('list sharing', () {
+    Future<String> connectedListId() async {
+      await env.connect();
+      return env.listNamed('Tasks').id;
+    }
+
+    test('shares with someone, then stops', () async {
+      final listId = await connectedListId();
+      expect((await env.services.listSharing.peopleWithAccess(listId)).shares, isEmpty);
+
+      final shared = await env.services.listSharing.shareList(listId, username: ' nana ');
+      expect(shared.errorMessage, isNull);
+      expect(shared.shares.single.displayName, 'Nana Tucker');
+
+      final stopped = await env.services.listSharing.stopSharingList(
+        listId,
+        shareeHref: shared.shares.single.shareeHref,
+      );
+      expect(stopped.errorMessage, isNull);
+      expect(stopped.shares, isEmpty);
+    });
+
+    test('rejects a blank, own or unknown username', () async {
+      final listId = await connectedListId();
+      Future<String?> errorFor(String username) async =>
+          (await env.services.listSharing.shareList(listId, username: username)).errorMessage;
+      expect(await errorFor('  '), 'Enter a username');
+      expect(await errorFor('Kees'), startsWith('That\'s you'));
+      expect(await errorFor('nobody'), 'There\'s no one called nobody on this server');
+    });
+
+    test('needs an account and its password', () async {
+      final withoutAccount = await env.services.listSharing.peopleWithAccess(env.starterList.id);
+      expect(withoutAccount.errorMessage, startsWith('Connect an account'));
+
+      final listId = await connectedListId();
+      env.secrets.password = null;
+      expect((await env.services.listSharing.peopleWithAccess(listId)).errorMessage, startsWith('Sign in again'));
+    });
+
+    test('sends a new list to the server before sharing it', () async {
+      await env.connect();
+      final garden = await env.services.listEditing.createList(name: 'Garden', colour: ListColour.green);
+      expect((await env.services.listSharing.shareList(garden.id, username: 'nana')).errorMessage, isNull);
+      final gardenHref = env.listNamed('Garden').remoteHref;
+      expect(env.server.calendars[gardenHref]!.shares, hasLength(1));
+    });
+
+    test('a list that cannot be sent gives the reason', () async {
+      await env.connect();
+      final garden = await env.services.listEditing.createList(name: 'Garden', colour: ListColour.green);
+      env.server.nextFailure = const CalDavException(CalDavFailure.offline, 'Could not reach the server');
+      final result = await env.services.listSharing.peopleWithAccess(garden.id);
+      expect(result.errorMessage, 'Could not reach the server');
+    });
+
+    test('explains what the server refused', () async {
+      final listId = await connectedListId();
+      Future<String?> errorAfter(CalDavFailure failure) async {
+        env.server.nextFailure = CalDavException(failure, 'raw message');
+        return (await env.services.listSharing.shareList(listId, username: 'nana')).errorMessage;
+      }
+
+      expect(await errorAfter(CalDavFailure.forbidden), contains('only its owner can'));
+      expect(await errorAfter(CalDavFailure.notFound), 'This list is no longer on the server.');
+      expect(await errorAfter(CalDavFailure.offline), 'raw message');
     });
   });
 }

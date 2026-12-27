@@ -39,6 +39,7 @@ class AppServices {
     );
     taskEditing = TaskService(tasks, lists, sync, clock, this.random);
     listEditing = ListService(lists, tasks, sync, this.random);
+    listSharing = ListSharingService(lists, settings, secretStore, calDavConnector, sync);
     account = AccountService(settings, secretStore, calDavConnector, lists, tasks, sync, this.random);
   }
 
@@ -62,6 +63,7 @@ class AppServices {
   late final SyncService sync;
   late final TaskService taskEditing;
   late final ListService listEditing;
+  late final ListSharingService listSharing;
   late final AccountService account;
 
   DateTime now() => clock();
@@ -215,6 +217,90 @@ class ListService {
       await _lists.save(list.copyWith(pendingChange: PendingChange.delete));
     }
     _sync.requestSyncSoon();
+  }
+}
+
+/// ListSharingResult is who a list is shared with, or why the server couldn't say or do so.
+final class ListSharingResult {
+  const ListSharingResult.succeeded(this.shares) : errorMessage = null;
+  const ListSharingResult.failed(String this.errorMessage) : shares = const [];
+  final List<RemoteShare> shares;
+  final String? errorMessage;
+}
+
+/// ListSharingService shares lists with other people on the server. Unlike edits it needs a connection, and
+/// nothing about it is stored on the phone.
+class ListSharingService {
+  ListSharingService(this._lists, this._settings, this._secretStore, this._calDavConnector, this._sync);
+  final ListRepository _lists;
+  final SettingsRepository _settings;
+  final SecretStore _secretStore;
+  final CalDavConnector _calDavConnector;
+  final SyncService _sync;
+
+  Future<ListSharingResult> peopleWithAccess(String listId) => _runOnServer(
+    listId,
+    (session, calendarHref) async => ListSharingResult.succeeded(await session.listShares(calendarHref)),
+  );
+
+  Future<ListSharingResult> shareList(String listId, {required String username}) async {
+    final trimmedUsername = username.trim();
+    if (trimmedUsername.isEmpty) return const ListSharingResult.failed('Enter a username');
+    final isOwnUsername = trimmedUsername.toLowerCase() == _settings.account()?.username.toLowerCase();
+    if (isOwnUsername) return const ListSharingResult.failed('That\'s you. Enter someone else\'s username');
+
+    return _runOnServer(listId, (session, calendarHref) async {
+      await session.shareCalendar(calendarHref, username: trimmedUsername);
+      final shares = await session.listShares(calendarHref);
+      final wasShared = shares.any((share) => share.isWithUser(trimmedUsername));
+      return wasShared
+          ? ListSharingResult.succeeded(shares)
+          : ListSharingResult.failed('There\'s no one called $trimmedUsername on this server');
+    });
+  }
+
+  Future<ListSharingResult> stopSharingList(String listId, {required String shareeHref}) =>
+      _runOnServer(listId, (session, calendarHref) async {
+        await session.stopSharingCalendar(calendarHref, shareeHref: shareeHref);
+        return ListSharingResult.succeeded(await session.listShares(calendarHref));
+      });
+
+  Future<ListSharingResult> _runOnServer(
+    String listId,
+    Future<ListSharingResult> Function(CalDavSession session, String calendarHref) action,
+  ) async {
+    final account = _settings.account();
+    if (account == null) {
+      return const ListSharingResult.failed('Connect an account under Account and sync to share lists.');
+    }
+    final password = await _secretStore.readPassword();
+    if (password == null) return const ListSharingResult.failed('Sign in again: the password is missing.');
+    final calendarHref = await _calendarHrefOnceSynced(listId);
+    if (calendarHref == null) {
+      final syncError = _sync.status().lastErrorMessage;
+      return ListSharingResult.failed(syncError ?? 'This list isn\'t on the server yet. Try again soon.');
+    }
+
+    final session = _calDavConnector.connect(
+      CalDavCredentials(serverUrl: Uri.parse(account.serverUrl), username: account.username, password: password),
+    );
+    try {
+      return await action(session, calendarHref);
+    } on CalDavException catch (exception) {
+      return ListSharingResult.failed(switch (exception.failure) {
+        CalDavFailure.forbidden => 'The server won\'t let you share this list. Usually only its owner can.',
+        CalDavFailure.notFound => 'This list is no longer on the server.',
+        _ => exception.message,
+      });
+    }
+  }
+
+  /// A list made moments ago may not have been sent yet, so this sends it first.
+  Future<String?> _calendarHrefOnceSynced(String listId) async {
+    final knownHref = _lists.byId(listId)?.remoteHref;
+    if (knownHref != null) return knownHref;
+    await _sync.syncNow();
+    return _lists.byId(listId)?.remoteHref;
   }
 }
 

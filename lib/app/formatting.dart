@@ -46,6 +46,8 @@ String describeSyncStatus(SyncStatus status, {required DateTime today}) {
   return 'Synced ${describeDay(dateOnly(lastSyncedAt), today: today)}';
 }
 
+String describeShareAccess({required bool canEdit}) => canEdit ? 'Can edit' : 'Can view';
+
 String smartListTitle(SmartList smartList) => switch (smartList) {
   SmartList.today => 'Today',
   SmartList.scheduled => 'Scheduled',

@@ -206,4 +206,80 @@ void main() {
     expect(server.requests.last.body, contains('&lt;Work&gt;'));
     expect(server.requests.last.body, contains('#498BDC'));
   });
+
+  test('listShares reads who a calendar is shared with', () async {
+    final server = _RecordingServer({
+      'PROPFIND /c/': (_) => _multistatus(
+        _ok(
+          '/c/',
+          '<oc:invite xmlns:oc="http://owncloud.org/ns">'
+              '<oc:user><d:href>principal:principals/users/nana</d:href><oc:common-name>Nana Tucker</oc:common-name>'
+              '<oc:invite-accepted/><oc:access><oc:read-write/></oc:access></oc:user>'
+              '<oc:user><d:href>principal:principals/groups/whanau</d:href>'
+              '<oc:invite-accepted/><oc:access><oc:read/></oc:access></oc:user>'
+              '</oc:invite>',
+        ),
+      ),
+    });
+    final shares = await server.session.listShares('/c/');
+    expect(server.requests.single.headers['Depth'], '0');
+    expect(server.requests.single.body, contains('<o:invite/>'));
+    expect(shares.map((share) => share.shareeHref), [
+      'principal:principals/users/nana',
+      'principal:principals/groups/whanau',
+    ]);
+    expect(shares.map((share) => share.displayName), ['Nana Tucker', 'whanau']);
+    expect(shares.map((share) => share.canEdit), [true, false]);
+  });
+
+  test('listShares tells an unshared calendar from a server that cannot share', () async {
+    final server = _RecordingServer({
+      'PROPFIND /unshared/': (_) => _multistatus(_ok('/unshared/', '<oc:invite xmlns:oc="http://owncloud.org/ns"/>')),
+      'PROPFIND /radicale/': (_) => _multistatus(
+        '<d:response><d:href>/radicale/</d:href><d:propstat><d:prop><oc:invite xmlns:oc="http://owncloud.org/ns"/>'
+        '</d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response>',
+      ),
+    });
+    expect(await server.session.listShares('/unshared/'), isEmpty);
+    await expectLater(
+      server.session.listShares('/radicale/'),
+      throwsA(isA<CalDavException>().having((e) => e.failure, 'failure', CalDavFailure.notSupported)),
+    );
+  });
+
+  test('shareCalendar and stopSharingCalendar post the change as XML', () async {
+    final server = _RecordingServer({
+      'POST /c/': (_) => http.Response('', 200),
+      'POST /not-mine/': (_) => http.Response('', 403),
+    });
+    await server.session.shareCalendar('/c/', username: 'nana t&co');
+    final shareRequest = server.requests.single;
+    expect(shareRequest.headers['Content-Type'], startsWith('application/xml'));
+    expect(shareRequest.body, contains('xmlns:o="http://owncloud.org/ns"'));
+    expect(
+      shareRequest.body,
+      contains('<o:set><d:href>principal:principals/users/nana%20t%26co</d:href><o:read-write/></o:set>'),
+    );
+
+    await server.session.stopSharingCalendar('/c/', shareeHref: 'principal:principals/groups/R&D');
+    expect(
+      server.requests.last.body,
+      contains('<o:remove><d:href>principal:principals/groups/R&amp;D</d:href></o:remove>'),
+    );
+
+    await expectLater(
+      server.session.shareCalendar('/not-mine/', username: 'nana'),
+      throwsA(isA<CalDavException>().having((e) => e.failure, 'failure', CalDavFailure.forbidden)),
+    );
+  });
+
+  test('a share matches its username whatever the case or encoding', () {
+    RemoteShare shareWith(String shareeHref) => RemoteShare(shareeHref: shareeHref, displayName: '', canEdit: true);
+    expect(shareWith('principal:principals/users/Nana').isWithUser('nana'), isTrue);
+    expect(shareWith('principal:principals/users/nana t').isWithUser('nana t'), isTrue);
+    expect(shareWith('principal:principals/users/nana%20t').isWithUser('nana t'), isTrue);
+    expect(shareWith('principal:principals/users/Hēmi').isWithUser('hēmi'), isTrue);
+    expect(shareWith('principal:principals/users/nana2').isWithUser('nana'), isFalse);
+    expect(shareWith('principal:principals/groups/nana').isWithUser('nana'), isFalse);
+  });
 }

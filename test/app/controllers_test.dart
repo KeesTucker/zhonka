@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zhonka/app/controllers/account_controller.dart';
 import 'package:zhonka/app/controllers/home_controller.dart';
 import 'package:zhonka/app/controllers/list_editor_controller.dart';
+import 'package:zhonka/app/controllers/list_sharing_controller.dart';
 import 'package:zhonka/app/controllers/task_detail_controller.dart';
 import 'package:zhonka/app/controllers/task_list_controller.dart';
 import 'package:zhonka/data/caldav.dart';
@@ -316,6 +317,44 @@ void main() {
       expect(env.listNamed('Veges').id, garden.id);
       await editor.delete();
       expect(env.services.lists.byId(garden.id), isNull);
+    });
+  });
+
+  group('ListSharingController', () {
+    test('loads, shares, keeps a failed username and stops sharing', () async {
+      await env.connect();
+      final controller = ListSharingController(env.services, listId: env.listNamed('Tasks').id);
+      addTearDown(controller.dispose);
+      expect(controller.state.isLoading, isTrue);
+      await controller.load();
+      expect(controller.state.isLoading, isFalse);
+      expect(controller.state.people, isEmpty);
+
+      controller.setUsername('nan');
+      await controller.share();
+      expect(controller.state.shareErrorMessage, isNotNull);
+      expect(controller.state.username, 'nan');
+      controller.setUsername('nana');
+      expect(controller.state.shareErrorMessage, isNull);
+      await controller.share();
+      expect(controller.state.username, '');
+      final nana = controller.state.people.single;
+      expect((nana.name, nana.accessText), ('Nana Tucker', 'Can edit'));
+
+      env.server.nextFailure = const CalDavException(CalDavFailure.offline, 'Offline');
+      expect(await controller.stopSharingWith(nana), 'Offline');
+      expect(controller.state.people, hasLength(1));
+      expect(await controller.stopSharingWith(nana), isNull);
+      expect(controller.state.people, isEmpty);
+    });
+
+    test('ignores an answer that comes after the dialog closed', () async {
+      await env.connect();
+      final controller = ListSharingController(env.services, listId: env.listNamed('Tasks').id);
+      final loading = controller.load();
+      controller.dispose();
+      await loading;
+      expect(controller.state.isLoading, isTrue);
     });
   });
 }

@@ -9,6 +9,7 @@ import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/task_row.dart';
 import 'list_editor.dart';
+import 'list_sharing.dart';
 import 'task_detail_screen.dart';
 
 class TaskListScreen extends StatefulWidget {
@@ -54,12 +55,18 @@ class _TaskListScreenState extends State<TaskListScreen> {
                 icon: state.showsCompleted ? PhosphorIconsFill.eye : PhosphorIconsRegular.eye,
                 onPressed: () => _controller.setShowsCompleted(!state.showsCompleted),
               ),
-            if (state.userList case final list?)
+            if (state.userList case final list?) ...[
+              HIconButton(
+                label: 'Share list',
+                icon: PhosphorIconsRegular.userPlus,
+                onPressed: opensRouteOrDialog(() => showListSharing(context, list)),
+              ),
               HIconButton(
                 label: 'Edit list',
                 icon: PhosphorIconsRegular.pencilSimple,
                 onPressed: opensRouteOrDialog(() => _editList(list)),
               ),
+            ],
             Gap.s2,
           ],
         ),

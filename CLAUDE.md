@@ -50,8 +50,8 @@ Where things go:
   maps through `data/codecs.dart`, with no adapters or codegen.
 - **External systems** sit behind an interface in `data/` (`CalDavConnector`, `SecretStore`), plus a thin real
   implementation. Mark code that can't run in tests `// coverage:ignore`.
-- **Use cases** go in services in `app/services.dart` (`TaskService`, `ListService`, `AccountService`) and
-  `app/sync_service.dart`.
+- **Use cases** go in services in `app/services.dart` (`TaskService`, `ListService`, `ListSharingService`,
+  `AccountService`) and `app/sync_service.dart`.
 - **Screen state** lives in one controller per screen, extending `StateController<S>` (`app/controllers/base.dart`).
   The state is **one immutable object** (`TaskListViewState`, `TaskDetailState`...). Change it by building a new copy
   and calling `emit`, never by mutating fields. `watch()` a repository and override `rebuildFromSources` to
@@ -78,6 +78,8 @@ Where things go:
 - **Flag:** iCalendar has no flag, so it is stored as `X-ZHONKA-FLAGGED:TRUE`. Servers keep X- properties.
 - **Times:** zhonka writes UTC. A `TZID` time from another client is read as phone-local wall time, since Dart has
   no time zone database.
+- **Sharing** uses Nextcloud's `oc:share` POST, not a CalDAV standard, and only works online. Nextcloud answers 200 even
+  for a username it doesn't know, so `ListSharingService` reads the shares back to check.
 - **Triggers:** on launch, on resume, pull to refresh, and `requestSyncSoon` one second after any edit.
 
 ## UI: kees-ds
